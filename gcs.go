@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	cover "runtime/coverage"
+	"time"
 
 	"github.com/TNO-S3/WuppieFuzz-Golang/coverage"
 	"github.com/TNO-S3/WuppieFuzz-Golang/coverage/cformat"
@@ -19,9 +20,34 @@ import (
 	"github.com/TNO-S3/WuppieFuzz-Golang/coverage/slicewriter"
 )
 
-const HOST = "0.0.0.0"
 const TYPE = "tcp"
-const PORT = "3001"
+
+// defaultAddr is the listen address used when GCS_ADDR is unset. It binds to
+// loopback only: the fuzzer always runs on the same host as its target, and
+// there's no reason to expose the coverage port beyond that.
+const defaultAddr = "127.0.0.1:3001"
+
+// addr returns the address the agent listens on: $GCS_ADDR if set, else
+// defaultAddr.
+func addr() string {
+	if a := os.Getenv("GCS_ADDR"); a != "" {
+		return a
+	}
+	return defaultAddr
+}
+
+// coverageEnabled reports whether the binary was built with `go build -cover`.
+// WriteMeta returns an error ("no meta-data available") in an uninstrumented
+// binary, which lets us make the blank import a no-op outside of fuzzing builds.
+func coverageEnabled() bool {
+	return cover.WriteMeta(io.Discard) == nil
+}
+
+// coverageReadyTimeout bounds how long init waits for the coverage runtime to
+// register its meta-data before giving up. Coverage meta-data isn't available
+// yet while package init functions run, so this also doubles as the "is this a
+// coverage build?" check: in a normal build it never appears.
+const coverageReadyTimeout = 2 * time.Second
 
 // WuppieFuzz proto for lcov coverage client
 const HEADER_SIZE = 8
@@ -189,12 +215,31 @@ func handleRequest(conn net.Conn) error {
 	return nil
 }
 
+// init starts the coverage server in a background goroutine, once the
+// runtime reports coverage meta-data (or the timeout elapses, in which case
+// the agent stays disabled). A binary built without -cover never opens a
+// port: the meta-data check never passes, so startWhenReady just returns.
 func init() {
-	go startCoverageServer()
+	go startWhenReady()
+}
+
+func startWhenReady() {
+	deadline := time.Now().Add(coverageReadyTimeout)
+	for {
+		if coverageEnabled() {
+			startCoverageServer()
+			return
+		}
+		if time.Now().After(deadline) {
+			log.Print("gcs: no coverage meta-data (binary not built with -cover?); coverage agent disabled")
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func startCoverageServer() {
-	listen, err := net.Listen(TYPE, HOST+":"+PORT)
+	listen, err := net.Listen(TYPE, addr())
 	if err != nil {
 		log.Fatal(err)
 		os.Exit(1)
