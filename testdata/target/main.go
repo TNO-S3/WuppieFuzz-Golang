@@ -1,0 +1,47 @@
+// Command target is a minimal HTTP server used by the gcs integration test. It
+// blank-imports the coverage agent (as a real fuzz target would) and exposes a
+// /work endpoint whose branchy handler lights up coverage counters on demand.
+//
+// The agent's TCP address comes from GCS_ADDR; the HTTP address from HTTP_ADDR.
+// Build it with `go build -cover -covermode=atomic` and run with GOCOVERDIR set
+// so runtime/coverage counters are live.
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+
+	_ "github.com/TNO-S3/WuppieFuzz-Golang"
+)
+
+func work(n int) int {
+	total := 0
+	for i := 0; i < n; i++ {
+		switch {
+		case i%15 == 0:
+			total += 15
+		case i%3 == 0:
+			total += 3
+		case i%5 == 0:
+			total += 5
+		default:
+			total += i
+		}
+	}
+	return total
+}
+
+func main() {
+	http.HandleFunc("/work", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, work(1000))
+	})
+	addr := os.Getenv("HTTP_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8099"
+	}
+	if err := http.ListenAndServe(addr, nil); err != nil {
+		fmt.Fprintln(os.Stderr, "target:", err)
+		os.Exit(1)
+	}
+}
