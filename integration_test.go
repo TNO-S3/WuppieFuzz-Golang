@@ -76,7 +76,7 @@ func startCoverTarget(t *testing.T) (gcsAddr, httpAddr string) {
 	t.Helper()
 	tmp := t.TempDir()
 	bin := filepath.Join(tmp, "target")
-	build := exec.Command("go", "build", "-cover", "-covermode=atomic", "-o", bin, "./testdata/target")
+	build := exec.Command("go", "build", "-tags", "gcsagent", "-cover", "-covermode=atomic", "-o", bin, "./testdata/target")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("building cover target: %v\n%s", err, out)
 	}

@@ -1,18 +1,18 @@
 // Command target is a minimal HTTP server used by the gcs integration test. It
-// blank-imports the coverage agent (as a real fuzz target would) and exposes a
-// /work endpoint whose branchy handler lights up coverage counters on demand.
+// exposes a /work endpoint whose branchy handler lights up coverage counters
+// on demand. The coverage agent itself is wired in by gcsagent.go, gated
+// behind the "gcsagent" build tag exactly as the README recommends for real
+// targets, so a plain `go build .` here (no tag) omits it entirely.
 //
 // The agent's TCP address comes from GCS_ADDR; the HTTP address from HTTP_ADDR.
-// Build it with `go build -cover -covermode=atomic` and run with GOCOVERDIR set
-// so runtime/coverage counters are live.
+// Build it with `go build -tags gcsagent -cover -covermode=atomic` and run
+// with GOCOVERDIR set so runtime/coverage counters are live.
 package main
 
 import (
 	"fmt"
 	"net/http"
 	"os"
-
-	_ "github.com/TNO-S3/WuppieFuzz-Golang"
 )
 
 func work(n int) int {
