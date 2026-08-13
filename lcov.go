@@ -143,6 +143,9 @@ func getLCOV() (lcov []byte, err error) {
 
 	// Accumulate per-function counters, merging any repeated (pkg, fn) payloads.
 	var merger cmerge.Merger
+	if err := merger.SetModeAndGranularity("covcounter", mr.CounterMode(), mr.CounterGranularity()); err != nil {
+		return nil, fmt.Errorf("setting merge mode: %w", err)
+	}
 	perFunc := make(map[pkgFunc][]uint32)
 	var fp decodecounter.FuncPayload
 	for {
