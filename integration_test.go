@@ -34,8 +34,12 @@ func countCoveredLines(lcov []byte) int {
 	return covered
 }
 
-// freePort asks the OS for an unused loopback TCP port and returns "127.0.0.1:PORT".
-func freePort(t *testing.T) string {
+// getFreeAddr asks the OS for an unused loopback TCP port and returns "127.0.0.1:PORT".
+// This is only done as a probe to check which address is free; the port is closed
+// before returning, so the caller must bind it immediately after.
+// If the test fails with EADDRINUSE, it's because another process
+// bound the port in the TOCTOU window - an acceptable risk.
+func getFreeAddr(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -81,8 +85,8 @@ func startCoverTarget(t *testing.T) (gcsAddr, httpAddr string) {
 		t.Fatalf("building cover target: %v\n%s", err, out)
 	}
 
-	gcsAddr = freePort(t)
-	httpAddr = freePort(t)
+	gcsAddr = getFreeAddr(t)
+	httpAddr = getFreeAddr(t)
 	covdir := filepath.Join(tmp, "covdata")
 	if err := os.Mkdir(covdir, 0o755); err != nil {
 		t.Fatal(err)
