@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	cover "runtime/coverage"
 	"runtime/debug"
@@ -95,7 +96,7 @@ func clearCounters() {
 	if err := cover.ClearCounters(); err != nil {
 		// Non-atomic coverage builds cannot be cleared; log and continue so a
 		// reset request never brings down the target.
-		fmt.Printf("gcs: ClearCounters failed: %v\n", err)
+		log.Printf("gcs: ClearCounters failed: %v", err)
 	}
 }
 
