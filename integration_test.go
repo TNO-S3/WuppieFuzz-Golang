@@ -174,6 +174,112 @@ func hitEndpoint(t *testing.T, httpAddr string) {
 	resp.Body.Close()
 }
 
+func hitBranch(t *testing.T, httpAddr, take string) {
+	t.Helper()
+	resp, err := http.Get("http://" + httpAddr + "/branch?take=" + take)
+	if err != nil {
+		t.Fatalf("GET /branch?take=%s: %v", take, err)
+	}
+	resp.Body.Close()
+}
+
+// parseLCOVHits maps "file -> line -> hit count" from an LCOV blob, so tests
+// can assert that specific lines - not just aggregate totals - were hit.
+func parseLCOVHits(t *testing.T, lcov []byte) map[string]map[int]int {
+	t.Helper()
+	hits := make(map[string]map[int]int)
+	var file string
+	sc := bufio.NewScanner(strings.NewReader(string(lcov)))
+	for sc.Scan() {
+		line := sc.Text()
+		if sf, ok := strings.CutPrefix(line, "SF:"); ok {
+			file = sf
+			if hits[file] == nil {
+				hits[file] = make(map[int]int)
+			}
+			continue
+		}
+		rest, ok := strings.CutPrefix(line, "DA:")
+		if !ok {
+			continue
+		}
+		lnStr, countStr, ok := strings.Cut(rest, ",")
+		if !ok {
+			continue
+		}
+		ln, err1 := strconv.Atoi(lnStr)
+		count, err2 := strconv.Atoi(countStr)
+		if err1 == nil && err2 == nil && file != "" {
+			hits[file][ln] = count
+		}
+	}
+	return hits
+}
+
+// markerLine returns the 1-based line number of the line in path containing
+// marker, failing the test if it's missing or not unique. This lets tests
+// pin an assertion to a specific source line without hard-coding line numbers
+// that would silently drift out of sync as the target file is edited.
+func markerLine(t *testing.T, path, marker string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading %s: %v", path, err)
+	}
+	found := -1
+	for i, l := range strings.Split(string(data), "\n") {
+		if strings.Contains(l, marker) {
+			if found != -1 {
+				t.Fatalf("marker %q appears more than once in %s", marker, path)
+			}
+			found = i + 1
+		}
+	}
+	if found == -1 {
+		t.Fatalf("marker %q not found in %s", marker, path)
+	}
+	return found
+}
+
+// TestLCOVLineAccuracy verifies that DA: hit-counts reflect exactly which
+// source lines executed, rather than just "some" coverage growing: it takes
+// one arm of the target's /branch handler and checks that only that arm's
+// line is reported hit, then flips to the other arm and checks the opposite.
+func TestLCOVLineAccuracy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping process-based integration test in -short mode")
+	}
+
+	gcsAddr, httpAddr := startCoverTarget(t)
+	conn := dialUntilReady(t, gcsAddr, 15*time.Second)
+	defer conn.Close()
+
+	const targetFile = "testdata/target/main.go"
+	thenLine := markerLine(t, targetFile, "gcs-test:branch-then")
+	elseLine := markerLine(t, targetFile, "gcs-test:branch-else")
+
+	dump(t, conn, true) // zero counters before the first assertion
+
+	hitBranch(t, httpAddr, "then")
+	afterThen := parseLCOVHits(t, dump(t, conn, false))
+	if afterThen[targetFile][thenLine] == 0 {
+		t.Errorf("then-branch line %d not marked hit: %v", thenLine, afterThen[targetFile])
+	}
+	if afterThen[targetFile][elseLine] != 0 {
+		t.Errorf("else-branch line %d marked hit but was not executed: %v", elseLine, afterThen[targetFile])
+	}
+
+	dump(t, conn, true) // reset before taking the opposite branch
+	hitBranch(t, httpAddr, "else")
+	afterElse := parseLCOVHits(t, dump(t, conn, false))
+	if afterElse[targetFile][elseLine] == 0 {
+		t.Errorf("else-branch line %d not marked hit: %v", elseLine, afterElse[targetFile])
+	}
+	if afterElse[targetFile][thenLine] != 0 {
+		t.Errorf("then-branch line %d marked hit but was not executed: %v", thenLine, afterElse[targetFile])
+	}
+}
+
 func firstLines(b []byte, n int) string {
 	lines := strings.SplitN(string(b), "\n", n+1)
 	if len(lines) > n {
