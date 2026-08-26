@@ -92,10 +92,11 @@ import-path form since they don't live under `source_dir`.
 
 ### Go version support
 
-Supported: **Go 1.21 – 1.26** (the go.mod floor is 1.21; verified through the
-current release) via a compatibility suite that runs the full
+Supported: the Go versions listed in the compatibility matrix (currently
+1.21 – 1.25; the go.mod floor is 1.21) via a suite that runs the full
 cover → decode → LCOV path under each supported toolchain
-(`make test-matrix`, `.github/workflows/compat.yml`).
+(`make test-matrix`, `.github/workflows/compat.yml`). When a new Go release
+ships, both of those need bumping to extend support to it.
 
 ## Credits
 

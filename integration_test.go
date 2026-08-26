@@ -2,6 +2,7 @@ package gcs
 
 import (
 	"bufio"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -286,4 +287,103 @@ func firstLines(b []byte, n int) string {
 		lines = lines[:n]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// startDelayed tells the target to start a goroutine that blocks until
+// releaseDelayed(t, httpAddr) is called, then executes delayedLine and
+// blocks forever.
+func startDelayed(t *testing.T, httpAddr string) {
+	t.Helper()
+	resp, err := http.Get("http://" + httpAddr + "/delayed/start")
+	if err != nil {
+		t.Fatalf("GET /delayed/start: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("GET /delayed/start: status %s", resp.Status)
+	}
+}
+
+// releaseDelayed unblocks the goroutine started by startDelayed.
+func releaseDelayed(t *testing.T, httpAddr string) {
+	t.Helper()
+	resp, err := http.Get("http://" + httpAddr + "/delayed/proceed")
+	if err != nil {
+		t.Fatalf("GET /delayed/proceed: %v", err)
+	}
+	resp.Body.Close()
+}
+
+func fetchPhase(t *testing.T, httpAddr string) string {
+	t.Helper()
+	resp, err := http.Get("http://" + httpAddr + "/delayed/status")
+	if err != nil {
+		t.Fatalf("GET /delayed/status: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading /delayed/status body: %v", err)
+	}
+	return strings.TrimSpace(string(body))
+}
+
+// waitForPhase polls /delayed/status until it reports phase. Since each
+// phase transition in the target is gated behind an explicit release from
+// the test (not a sleep), this is purely a "has the update propagated yet"
+// check - the ordering itself is guaranteed by the gates, not by timing.
+func waitForPhase(t *testing.T, httpAddr, phase string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := fetchPhase(t, httpAddr); got == phase {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for phase %q (last was %q)", phase, fetchPhase(t, httpAddr))
+}
+
+// TestCoverageVisibleAcrossGoroutines verifies that a line executed by a
+// goroutine in the target process is picked up by a coverage dump made from
+// outside that goroutine while it's still running, not just after it exits.
+// The target's /delayed goroutine blocks on a "proceed" gate before running
+// delayedLine, then blocks forever afterward, so the two dumps below land at
+// deterministically known points with no reliance on wall-clock timing: one
+// while the line is provably not yet executed, one while it's provably
+// executed and the goroutine is provably still alive. A third check after
+// the goroutine exits would be redundant: coverage counters are a single
+// global array, not per-goroutine state reconciled at exit, so there's no
+// mechanism by which exiting could un-hit a line already observed as hit.
+func TestCoverageVisibleAcrossGoroutines(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping process-based integration test in -short mode")
+	}
+
+	gcsAddr, httpAddr := startCoverTarget(t)
+	conn := dialUntilReady(t, gcsAddr, 15*time.Second)
+	defer conn.Close()
+
+	const targetFile = "testdata/target/main.go"
+	line := markerLine(t, targetFile, "gcs-test:delayed-line")
+
+	dump(t, conn, true) // zero counters before starting the goroutine
+	startDelayed(t, httpAddr)
+
+	// Before: the goroutine is blocked on the proceed gate and cannot have
+	// run delayedLine yet.
+	before := parseLCOVHits(t, dump(t, conn, false))
+	if before[targetFile][line] != 0 {
+		t.Fatalf("line %d already hit before the goroutine executed it: %v", line, before[targetFile])
+	}
+
+	releaseDelayed(t, httpAddr)
+	waitForPhase(t, httpAddr, "executed")
+
+	// During: the line has executed and the goroutine blocks forever
+	// afterward, so it's guaranteed to still be running at this point.
+	during := parseLCOVHits(t, dump(t, conn, false))
+	if during[targetFile][line] == 0 {
+		t.Fatalf("line %d not hit while the goroutine was still running: %v", line, during[targetFile])
+	}
 }

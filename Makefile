@@ -1,4 +1,4 @@
-.PHONY: test test-short test-matrix vet
+.PHONY: test test-short test-race test-matrix vet
 
 # Standard test run under the local toolchain.
 test:
@@ -6,6 +6,12 @@ test:
 
 test-short:
 	go test -short ./...
+
+# Same as test, but with the race detector enabled. Catches data races in the
+# concurrent paths (per-connection goroutines, counterMu-guarded counter
+# read/reset) that a plain run can't.
+test-race:
+	go test -race ./...
 
 vet:
 	go vet ./...

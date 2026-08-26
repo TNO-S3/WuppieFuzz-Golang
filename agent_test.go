@@ -4,10 +4,31 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"log"
 	"net"
+	"os"
 	"testing"
 	"time"
 )
+
+// TestMain buffers gcs's own log output for the whole run instead of letting
+// it print directly. Some of it is expected noise, not failure: unit tests
+// below deliberately dump without -cover and send malformed frames to
+// exercise error paths, and this package's init() logs when it finds no
+// coverage build - which is true of this very test binary, since `go test`
+// doesn't pass -cover. Buffering keeps a passing run's output clean; a
+// failing run (or -v) still gets to see everything.
+func TestMain(m *testing.M) {
+	var logBuf bytes.Buffer
+	log.SetOutput(&logBuf)
+
+	code := m.Run()
+
+	if code != 0 || testing.Verbose() {
+		os.Stderr.Write(logBuf.Bytes())
+	}
+	os.Exit(code)
+}
 
 // buildDumpFrame constructs the 8-byte request frame WuppieFuzz sends.
 func buildDumpFrame(reset bool) []byte {
@@ -64,8 +85,8 @@ func serveOneConn(t *testing.T) net.Conn {
 	return client
 }
 
-// readResponse consumes response blocks until CmdOk, returning the concatenated
-// LCOV payload from any CoverageInfo blocks.
+// readResponse consumes response blocks until CmdOk, returning the
+// concatenated LCOV payload from any CoverageInfo blocks.
 func readResponse(t *testing.T, conn net.Conn) []byte {
 	t.Helper()
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
